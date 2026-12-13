@@ -68,7 +68,8 @@ All edits are in [`scripts/patch_smali.py`](scripts/patch_smali.py). Obfuscated 
 
 1. Removes `Modifier.windowInsetsPadding(WindowInsets.displayCutout)` from the Compose session screen. This exists up to 11.0.26071; Microsoft removed it in 11.0.26081, and the patcher skips it when absent.
 2. Treats `DisplayCutout.getSafeInset*()` as 0 where the app computes the remote desktop resolution (`ScreenDimensions`, `DisplayInfoProvider`).
-3. Stops the session root view from being padded by `systemBars | displayCutout` insets. The system bars are hidden during a session, so only the cutout was contributing.
+3. Stops the session root view from being padded by `systemBars | displayCutout` insets. The system bars are hidden during a session, so only the cutout was contributing. The window-insets listener itself is kept, with its padding zeroed, because it also tracks the soft keyboard for the GPU renderer.
+   The keyboard layout code (software renderer) sizes the desktop from the window's visible frame, which starts below the cutout band. The patch makes that frame start at the top of the window, so the desktop returns to full height when the keyboard closes. Without this, a cutout-height black band stayed at the bottom.
 4. *(side-by-side only)* Renames the application id, the provider authorities, the custom permission and the deep-link host. It also renames the app's internal intent actions (`com.microsoft.windowsapp.action.SESSION_START`, `EDIT_CONNECTION`, …) so each app only opens its own screens. Finally it changes the launcher label.
 
 ## Troubleshooting
