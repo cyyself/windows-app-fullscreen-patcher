@@ -109,41 +109,78 @@ if n == 0:
 print(f'[3] session_root inset padding ({helper} -> {listener}) zeroed, {n} setPadding calls')
 
 # 3b. Software-render keyboard layout: LegacySessionActivity's global layout listener sizes the desktop view from
-#     DesktopWidget.getWindowVisibleDisplayFrame() and restores MATCH_PARENT only when that frame is as tall as the
-#     session root. The frame starts below the cutout band, so with the root no longer padded it never matches:
-#     after the keyboard closes the desktop stays cutout-height short, leaving a black band at the bottom.
-#     The app overrides the method already (a Lenovo Tab K9 fix). Clamp the frame's top to the window's top there.
-clamp_top = '''
-    const/4 v0, 0x2
-
-    new-array v0, v0, [I
-
+#     DesktopWidget.getWindowVisibleDisplayFrame(): a frame shorter than the view is taken as the soft keyboard
+#     opening, and MATCH_PARENT is restored only once the frame is as tall as the session root again. The visible
+#     frame also excludes the cutout band and any system bar that is showing (e.g. a transient navigation bar).
+#     The official app hides this by padding the root by those insets, which also forces the relayout that
+#     restores the height. With that padding gone the desktop can stay short (cutout band, or the navigation bar
+#     and then scaled to fit), leaving black bands. The app already overrides the method (a Lenovo Tab K9 fix);
+#     make it report the window's own area minus only the IME inset, so only the soft keyboard shrinks the desktop.
+ime_frame = '''
     invoke-virtual {p0}, Landroid/view/View;->getRootView()Landroid/view/View;
 
     move-result-object v1
 
+    const/4 v0, 0x2
+
+    new-array v0, v0, [I
+
     invoke-virtual {v1, v0}, Landroid/view/View;->getLocationOnScreen([I)V
 
-    const/4 v1, 0x1
+    const/4 v2, 0x1
 
-    aget v0, v0, v1
+    aget v0, v0, v2
 
-    iget v1, p1, Landroid/graphics/Rect;->top:I
+    iget v2, p1, Landroid/graphics/Rect;->top:I
 
-    invoke-static {v0, v1}, Ljava/lang/Math;->min(II)I
+    invoke-static {v0, v2}, Ljava/lang/Math;->min(II)I
 
-    move-result v0
+    move-result v2
 
-    iput v0, p1, Landroid/graphics/Rect;->top:I
+    iput v2, p1, Landroid/graphics/Rect;->top:I
+
+    sget v2, Landroid/os/Build$VERSION;->SDK_INT:I
+
+    const/16 v3, 0x1e
+
+    if-lt v2, v3, :cond_fullscreen_patch_frame_done
+
+    invoke-virtual {v1}, Landroid/view/View;->getRootWindowInsets()Landroid/view/WindowInsets;
+
+    move-result-object v2
+
+    if-eqz v2, :cond_fullscreen_patch_frame_done
+
+    invoke-static {}, Landroid/view/WindowInsets$Type;->ime()I
+
+    move-result v3
+
+    invoke-virtual {v2, v3}, Landroid/view/WindowInsets;->getInsets(I)Landroid/graphics/Insets;
+
+    move-result-object v2
+
+    iget v2, v2, Landroid/graphics/Insets;->bottom:I
+
+    invoke-virtual {v1}, Landroid/view/View;->getHeight()I
+
+    move-result v3
+
+    add-int/2addr v3, v0
+
+    sub-int/2addr v3, v2
+
+    iput v3, p1, Landroid/graphics/Rect;->bottom:I
+
+    :cond_fullscreen_patch_frame_done
 '''
 visible_frame = re.compile(
     r'(\.method public getWindowVisibleDisplayFrame\(Landroid/graphics/Rect;\)V\n\s*\.locals )(\d+)\n'
     r'(.*?invoke-super \{p0, p1\}, Landroid/view/View;->getWindowVisibleDisplayFrame\(Landroid/graphics/Rect;\)V\n)', re.S)
 n = rewrite(one('com/microsoft/a3rdc/ui/widget/DesktopWidgetKt.smali'),
-            lambda s: visible_frame.subn(lambda m: f'{m.group(1)}{max(int(m.group(2)), 2)}\n{m.group(3)}{clamp_top}', s))
+            lambda s: visible_frame.subn(lambda m: f'{m.group(1)}{max(int(m.group(2)), 4)}\n{m.group(3)}{ime_frame}', s))
 if n != 1:
     sys.exit(f'[3b] DesktopWidgetKt.getWindowVisibleDisplayFrame override matched {n}x, expected 1')
-print('[3b] desktop visible frame no longer excludes the cutout band')
+print('[3b] desktop visible frame = window minus IME (no cutout band, no system bars)')
 
 # 4. Optional: new application id. Code calls getPackageName() rather than hard-coding the id,
 #    so renaming the manifest package plus the system-wide-unique names (provider authorities,
